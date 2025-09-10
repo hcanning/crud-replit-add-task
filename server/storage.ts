@@ -1,5 +1,6 @@
-import { type Task, type InsertTask, type UpdateTask } from "@shared/schema";
-import { randomUUID } from "crypto";
+import { tasks, type Task, type InsertTask, type UpdateTask } from "@shared/schema";
+import { db } from "./db";
+import { eq, desc, sql } from "drizzle-orm";
 
 // CRUD interface for Task operations
 export interface IStorage {
@@ -17,57 +18,55 @@ export interface IStorage {
   deleteTask(id: string): Promise<boolean>;
 }
 
-export class MemStorage implements IStorage {
-  private tasks: Map<string, Task>;
-
-  constructor() {
-    this.tasks = new Map();
-  }
-
+export class DatabaseStorage implements IStorage {
   async createTask(insertTask: InsertTask): Promise<Task> {
-    const id = randomUUID();
-    const now = new Date();
-    const task: Task = {
-      ...insertTask,
-      id,
-      description: insertTask.description ?? null,
-      completed: insertTask.completed ?? false,
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.tasks.set(id, task);
+    const [task] = await db
+      .insert(tasks)
+      .values({
+        ...insertTask,
+        description: insertTask.description ?? null,
+        completed: insertTask.completed ?? false,
+      })
+      .returning();
     return task;
   }
 
   async getAllTasks(): Promise<Task[]> {
-    return Array.from(this.tasks.values()).sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
-    );
+    return await db
+      .select()
+      .from(tasks)
+      .orderBy(desc(tasks.createdAt));
   }
 
   async getTask(id: string): Promise<Task | undefined> {
-    return this.tasks.get(id);
+    const [task] = await db
+      .select()
+      .from(tasks)
+      .where(eq(tasks.id, id));
+    return task || undefined;
   }
 
   async updateTask(id: string, updates: UpdateTask): Promise<Task | undefined> {
-    const existingTask = this.tasks.get(id);
-    if (!existingTask) {
-      return undefined;
-    }
-
-    const updatedTask: Task = {
-      ...existingTask,
-      ...updates,
-      updatedAt: new Date(),
-    };
+    const [updatedTask] = await db
+      .update(tasks)
+      .set({
+        ...updates,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(tasks.id, id))
+      .returning();
     
-    this.tasks.set(id, updatedTask);
-    return updatedTask;
+    return updatedTask || undefined;
   }
 
   async deleteTask(id: string): Promise<boolean> {
-    return this.tasks.delete(id);
+    const result = await db
+      .delete(tasks)
+      .where(eq(tasks.id, id))
+      .returning({ id: tasks.id });
+    
+    return result.length > 0;
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();
